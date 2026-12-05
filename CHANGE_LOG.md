@@ -2,6 +2,13 @@
 
 記錄每次發佈的日期與影響範圍。詳細技術文件見 `operations/`；部署步驟見 `DEPLOY_GUIDE_FOR_TROOPS.md`。
 
+## 2026-12-05 — 私隱與權限修補（待部署）
+
+- 加強 Proxy 登入憑證基本檢查；GAS 載入須有有效 API key 和 session。未知 GET action 維持拒絕，不回傳資料。
+- 團員及未獲勾選權的執委只可讀自己的私人履歷、申報及其他獎章；領袖及已授權執委仍可審閱。全團進度開放設定不會開放其他人的私人履歷。
+- 一般進度寫入必須使用有權限的登入 session；已驗證的上游簽名寫入保留。舊式只靠 API key 寫入的外部整合須改用簽名或有權限的 session，請部署前核對。
+- 不改工作表結構或版本；各旅團須更新並重新部署 Apps Script，網站 Proxy 更新亦須部署後生效。現有已部署的舊版不會自動修復。
+
 ## 2026-11-20 — 完整 Unified GS 共用版（v9.7）
 
 **版本來源**：先讀取 `playerkousas-rgb/vs_portal` 公開 `apps-script/UnifiedCode.gs`（main commit `3203b52`，9,178 行，baseline GS v9.6），以此完整 Portal + BADGE 後端為底；不是以 2,700 行輕量 BADGE GS 取代 Unified。`apps-script/Code.gs` 現為完整 9,000+ 行共用後端，單一 GS 同時服務兩個前端及同一張 Sheet。

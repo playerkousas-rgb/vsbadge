@@ -229,7 +229,7 @@ test('直接入口掣：未設定時現有旅團行為完全不變', () => {
   const login = g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ action: 'login', login_id: '1111111111', password: 'changeme' }) } });
   assert.equal(login.success, true, '直接入口開放時登入照舊');
   assert.ok(String(login.token).length > 10);
-  const load = g.doGet({ parameter: { action: 'load', token: login.token } });
+  const load = g.doGet({ parameter: { action: 'load', apikey: 'vs_standalone_key_0003', token: login.token } });
   assert.equal(load.success, true);
   const mode = g.doGet({ parameter: { action: 'getLoginMode' } });
   assert.equal(mode.local_login, undefined, '公開登入模式不暴露入口閘門狀態');
@@ -294,7 +294,7 @@ test('關門後超管仍可救援登入；無狀態超管與任何 Sheet 紀錄�
   assert.equal(result.token, g.superAdminSessionToken(), '登入 token 為無狀態 HMAC，不依賴 Cache TTL');
   assert.equal(allSheetText(down), beforeLogin, '超管登入本身完全不讀寫 Sheet');
   assert.equal(Object.keys(Object.fromEntries(down.props)).some(key => /SUPER_ADMIN_LAST_LOGIN/.test(key)), false, '不記錄超管登入時間');
-  assert.equal(g.doGet({ parameter: { action: 'load', token: result.token } }).success, true, '關門後有效超管可用 GET 載入資料');
+  assert.equal(g.doGet({ parameter: { action: 'load', apikey: DOWNSTREAM_KEY, token: result.token } }).success, true, '關門後有效超管可用 GET 載入資料');
   const superList = g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ action: 'getAllUsers', token: result.token }) } });
   assert.equal(superList.success, true, '關門後有效超管仍可在 APP 內操作：'+JSON.stringify(superList));
   const reset = g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ action: 'resetPassword', token: result.token, target_ymis: '1111111111', new_password: 'rescue-temp' }) } });

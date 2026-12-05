@@ -208,7 +208,7 @@ test('reviewRequest 批准 OT-*：寫「其他獎章」而唔係「進度追蹤�
   assert.equal(String(other[1][3]), '2026-11-01', '用 confirmed_date');
   assert.equal(String(other[1][5]), '由申請轉入：核實證書');
   assert.equal(rowsOf(node, '進度追蹤').length, progressBefore, 'OT-* 唔可以寫入進度追蹤');
-  const load = node.context.handleLoad(); // load 係 doGet action（Proxy GET_ACTIONS）
+  const load = node.context.handleLoad(leaderToken); // 已登入領袖載入
   assert.equal(load.success, true);
   assert.equal(load.otherBadges['1234560011']['OT-FA'].date, '2026-11-01', 'handleLoad.otherBadges 讀到批准結果');
   // 另一個團員同一獎章嘅申請批准後，同一 (ymis,badgeId) 再批准係 Upsert（例如補返日期）
@@ -467,5 +467,69 @@ test('handleLoad 只對有效 session 回傳 me，並攜帶最新自身權限、
   assert.equal(loaded.me.allowed_badges, '*');
   assert.equal(loaded.me.ymis, undefined);
   assert.equal(loaded.me.email, undefined);
-  assert.equal(node.context.handleLoad().me, undefined, 'legacy unauthenticated load adds no identity');
+  assert.equal(node.context.handleLoad().success, false, 'unauthenticated load is rejected');
+});
+
+test('私隱：直接載入必須登入，團員只讀自己，領袖可按原有權限審閱', () => {
+  const { node, leaderToken, memberToken } = setup();
+  const g = node.context;
+  const me = '1234560011', other = '1234560022';
+  node.ss.getSheetByName('活動履歷').appendRow(['own','activity',me,'會員','2026-01-01','自己的活動']);
+  node.ss.getSheetByName('活動履歷').appendRow(['other','activity',other,'其他','2026-01-01','他人活動']);
+  node.ss.getSheetByName('其他獎章').appendRow([me,'OT-1','本人獎章','2026-01-01','']);
+  node.ss.getSheetByName('其他獎章').appendRow([other,'OT-2','他人獎章','2026-01-01','']);
+  node.ss.getSheetByName('待批完成').appendRow(['r1',me,'會員','L1','訓練','2026-01-01','本人證明','pending','2026-01-01']);
+  node.ss.getSheetByName('待批完成').appendRow(['r2',other,'其他','L1','訓練','2026-01-01','他人證明','pending','2026-01-01']);
+  node.ss.getSheetByName('待批履歷').appendRow(['lr1','new','','activity',me,'會員','2026-01-01','自己','','','','','pending','']);
+  node.ss.getSheetByName('待批履歷').appendRow(['lr2','new','','activity',other,'其他','2026-01-01','他人','','','','','pending','']);
+  assert.equal(g.doGet({parameter:{}}).success, false);
+  assert.equal(g.doGet({parameter:{action:'unknown'}}).success, false);
+  assert.equal(g.doGet({parameter:{action:'load',token:memberToken}}).success, false);
+  assert.equal(g.doGet({parameter:{action:'load',apikey:'test-api-key',token:'invalid'}}).success, false);
+  assert.equal(g.handleLoad().success, false);
+  const member = g.doGet({parameter:{action:'load',apikey:'test-api-key',token:memberToken}});
+  assert.equal(member.success,true);
+  assert.deepEqual(Array.from(member.logs, r => r.record_id), ['own']);
+  assert.deepEqual(Array.from(member.logRequests, r => r.request_id), ['lr1']);
+  assert.deepEqual(Array.from(member.pendingRequests, r => r.request_id), ['r1']);
+  assert.equal(member.otherBadges[other],undefined);
+  assert.equal(post(node,{action:'getOtherBadges',token:memberToken,target_ymis:other}).code,403);
+  assert.equal(post(node,{action:'getOtherBadges',token:memberToken,target_ymis:me}).success,true);
+  assert.equal(post(node,{action:'getOtherBadges',token:leaderToken,target_ymis:other}).success,true);
+  assert.deepEqual(Array.from(post(node,{action:'getLogRecords',token:memberToken}).logs,r=>r.record_id),['own']);
+  assert.equal(post(node,{action:'getLogRecords',token:leaderToken}).logs.length,2);
+  assert.deepEqual(Array.from(post(node,{action:'getPendingRequests',token:memberToken}).requests,r=>r.request_id),['r1']);
+  assert.equal(post(node,{action:'getPendingRequests',token:leaderToken}).requests.length,2);
+});
+
+test('私隱：允許全團進度不等於開放他人的私人履歷；假 session 不能使用注入的 API key 寫入', () => {
+  const {node, memberToken, leaderToken} = setup();
+  const g=node.context, me='1234560011', other='1234560022';
+  node.ss.getSheetByName('SystemConfig').appendRow(['allow_member_view_others','true']);
+  node.ss.getSheetByName('活動履歷').appendRow(['own','activity',me,'會員','2026-01-01','自己']);
+  node.ss.getSheetByName('活動履歷').appendRow(['other','activity',other,'其他','2026-01-01','私隱']);
+  const all=post(node,{action:'progressAll',token:memberToken});
+  assert.equal(all.success,true);
+  assert.deepEqual(Array.from(all.logs,r=>r.record_id),['own']);
+  const leader=post(node,{action:'progressAll',token:leaderToken});
+  assert.equal(leader.logs.length,2);
+  for (const token of [undefined,'not-a-valid-token-123456789']) {
+    const result=post(node,{action:'save',apikey:'test-api-key',token,changes:[{ymis:other,itemId:'L1',date:'2026-01-01'}]});
+    assert.equal(result.success,false);
+  }
+});
+
+test('未獲勾選權的執委不能讀取他人私人紀錄；獲授權後可正常審閱', () => {
+  const {node} = setup();
+  seedUser(node,{ymis:'1234560033',name:'執委',role:'exec_committee',pass:'Exco!1',canTick:false});
+  const login=post(node,{action:'login',login_id:'1234560033',password:'Exco!1'});
+  assert.equal(login.success,true);
+  node.ss.getSheetByName('活動履歷').appendRow(['other','activity','1234560011','會員','2026-01-01','私人']);
+  const params={action:'load',apikey:'test-api-key',token:login.token};
+  assert.equal(node.context.doGet({parameter:params}).logs.length,0);
+  assert.equal(post(node,{action:'getLogRecords',token:login.token}).logs.length,0);
+  const userRows=node.ss.getSheetByName('Users')._rows;
+  userRows.find(r=>String(r[0])==='1234560033')[6]=true;
+  assert.equal(node.context.doGet({parameter:params}).logs.length,1);
+  assert.equal(post(node,{action:'getLogRecords',token:login.token}).logs.length,1);
 });

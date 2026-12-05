@@ -176,7 +176,7 @@ test('GS 版本同初始化獨立核對；初始化 idempotent 而且唔會改�
   assert.equal(after.initializedGsVersion, 'v9.7');
   assert.equal(after.gsInitializationCurrent, true, '呢個組合先係綠色「已核對」');
 
-  const load = context.handleLoad();
+  const load = context.loadAllPayload_();
   assert.equal(load.success, true);
   assert.equal(load.gsVersion, 'v9.7', '登入後 load 都要回報 GS 程式版本');
   assert.equal(load.initializedGsVersion, 'v9.7', '登入後 load 都要回報初始化版本');
@@ -192,7 +192,7 @@ test('GS 版本同初始化獨立核對；初始化 idempotent 而且唔會改�
   const init3 = context.initializeSheets();
   assert.equal(init3.success, true);
   assert.equal(props.get('RELEASE_CHANNEL'), 'isolated-test-only', 'initializeSheets() 唔准清除頻道標記');
-  assert.equal(context.handleLoad().channel, 'isolated-test-only', 'load 亦保持一致');
+  assert.equal(context.loadAllPayload_().channel, 'isolated-test-only', 'load 亦保持一致');
   props.set('RELEASE_CHANNEL', '!!! bad value');
   assert.equal(post({ action: 'ecStatus', apikey: 'test-api-key-keep-me' }).channel, 'portal-acceptance', '無效值一律保持驗收頻道，不誤報正式');
   props.delete('RELEASE_CHANNEL');
@@ -273,7 +273,7 @@ test('Unified progressAll 只在有效 session 後派發，沿用同一全團投
   assert.equal(context.unifiedCanViewTroop_({ ok: true, role: 'member', scopes: ['progress:self'] }, { allow_member_view_others: 'true' }), true);
   assert.equal(context.unifiedCanViewTroop_(null, { allow_member_view_others: 'true' }), false, 'public caller cannot inherit member opt-in');
   assert.match(GAS_SOURCE, /if \(action === 'progressAll'\)[\s\S]{0,300}unifiedResolveActor_\(body, false\)[\s\S]{0,180}unifiedProgressAll_\(troopActor\)/, 'progressAll resolves a real server-side session before projection');
-  assert.match(GAS_SOURCE, /function unifiedProgressAll_\(actor\)[\s\S]*?unifiedOutputObject_\(handleLoad\(\)\)/, 'route reads the pinned global BADGE-sheet projection, not the namespaced Portal helper');
+  assert.match(GAS_SOURCE, /function unifiedProgressAll_\(actor\)[\s\S]*?unifiedOutputObject_\(loadAllPayload_\(\)\)/, 'route reads the pinned global BADGE-sheet projection, not the namespaced Portal helper');
 
   const node = buildNode();
   const roster = node.ss.insertSheet('成員名單');
