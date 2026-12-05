@@ -305,7 +305,7 @@ test('Apps Script loads and preserves existing progress notes, supports optional
     ['1234567890', 'L3-ACT-SPORT-301', '2026-09-01', 'old-update', 'Leader', 'Badminton training']
   ]);
   const { context: gas } = makeGasContext({ '進度追蹤': progress });
-  const loaded = gas.handleLoad();
+  const loaded = gas.loadAllPayload_();
   assert.equal(loaded.progress['1234567890']['L3-ACT-SPORT-301'].note, 'Badminton training');
   assert.equal(loaded.flatProgress['1234567890']['L3-ACT-SPORT-301'], '2026-09-01');
 

@@ -1221,7 +1221,7 @@ function handleSignedRequest(action,body){
     setLocalLoginAllowed(allow,'upstream:'+actor);
     return jsonResponse({success:true,allow_local_login:allow,message:allow?'直接入口已開啟':'直接入口已閂，只收上游 sig'});
   }
-  if(action==='load') return handleLoad(body.token);
+  if(action==='load') return loadAllPayload_(body.token);
   if(action==='getLoginMode') return jsonResponse({success:true,login_mode:'standalone'});
   if(action==='getMembers') return jsonResponse({success:true,members:getMembers()});
   if(action==='getConfig') return handleGetConfig();
@@ -1259,9 +1259,8 @@ function badgeDoGet_(e){
   // 直接入口關閉後，一般請求拒絕；已驗證保留帳號可繼續救援。
   if(!localLoginAllowed() && !isSuperAdminToken(params.token)) return jsonResponse(linkClosedResponse(action));
   if(action==='load'){
-    // Legacy load compatibility: if an API key is provided, it must validate.
     const reqKey=params.apikey;
-    if(reqKey && reqKey!==getApiKey()) return jsonResponse({success:false,error:'Invalid API Key'});
+    if(!reqKey || reqKey!==getApiKey()) return jsonResponse({success:false,error:'Invalid API Key'});
     return handleLoad(params.token);
   }
   if(action==='getLoginMode') return jsonResponse({success:true,login_mode:'standalone'});
@@ -1293,11 +1292,10 @@ function badgeDoPost_(e){
     if(action==='requestPasswordReset') return handleRequestPasswordReset(body.login_id);
     if(action==='completePasswordReset') return handleCompletePasswordReset(body.login_id,body.code,body.new_password);
 
-    // 兼容舊部署／Portal：進度寫入可用有效 token 或 API key；帳戶管理絕不接受 API key 代替登入。
+    // 已簽名請求在上方處理；一般寫入必須驗證有勾選權限的登入 session。
     if(action==='save' || action==='saveOtherBadge'){
-      const validKey=body.apikey && body.apikey===getApiKey();
       const tokenYmis=body.token ? validateToken(body.token) : null;
-      if(!validKey && !tokenYmis) return jsonResponse({success:false,error:'未授權 - 請重新登入'});
+      if(!tokenYmis) return jsonResponse({success:false,error:'未授權 - 請重新登入'});
       if(tokenYmis){ const writer=getUser(tokenYmis); if(!writer || !canUserTick(writer.role) || writer.can_tick!==true) return jsonResponse({success:false,error:'帳號沒有直接寫入進度權限'}); }
       if(action==='save') return handleSave(body.changes||[], body.confirmer||tokenYmis||'');
       return handleSaveOtherBadge(body.records||[]);
@@ -1314,16 +1312,20 @@ function badgeDoPost_(e){
     if(!user) return jsonResponse({success:false,error:'找不到用戶或帳號已停用'});
 
     if(action==='getConfig') return handleGetConfig();
-    if(action==='getMembers') return jsonResponse({success:true,members:getMembers()});
-    if(action==='getOtherBadges') return handleGetOtherBadges(body.target_ymis||ymis);
+    if(action==='getMembers') return jsonResponse({success:true,members:canReadTroopPrivate_(user)?getMembers():getMembers().filter(function(m){ return String(m.ymis)===String(ymis); })});
+    if(action==='getOtherBadges'){
+      const target=String(body.target_ymis||ymis);
+      if(!canReadTroopPrivate_(user) && target!==String(ymis)) return jsonResponse({success:false,code:403,error:'權限不足'});
+      return handleGetOtherBadges(target);
+    }
     if(action==='changePassword') return handleChangePassword(ymis,body.old_password,body.new_password,body.token);
-    if(action==='getPendingRequests') return handleGetPendingRequests();
+    if(action==='getPendingRequests') return handleGetPendingRequests(canReadTroopPrivate_(user)?null:ymis);
     if(action==='reviewRequest'){
       if(!canUserTick(user.role) || user.can_tick!==true) return jsonResponse({success:false,error:'權限不足，需已獲勾選權限的領袖'});
       return handleReviewRequest(body.request_id,body.decision,body.review_note,ymis,body.confirmed_date);
     }
     // 活動履歷（服務／活動／訓練班紀錄）。讀取任何登入者可；寫入／刪除需已獲勾選權限的領袖（同進度寫入）。
-    if(action==='getLogRecords') return handleGetLogRecords();
+    if(action==='getLogRecords') return handleGetLogRecords(canReadTroopPrivate_(user)?null:ymis);
     if(action==='saveLogRecord'){
       if(!canUserTick(user.role) || user.can_tick!==true) return jsonResponse({success:false,error:'權限不足，需已獲勾選權限的領袖'});
       return handleSaveLogRecord(body.records||(body.record?[body.record]:[]), ymis, body.recorder_name||'');
@@ -1610,7 +1612,21 @@ function getMembers(){
   }
   return members;
 }
+// Private troop records are available to leaders and authorised reviewers only.
+function canReadTroopPrivate_(user){
+  return !!user && canUserTick(user.role) && (user.role!=='exec_committee' || user.can_tick===true);
+}
 function handleLoad(authToken){
+  const ymis=validateToken(authToken);
+  const user=ymis?getUser(ymis):null;
+  if(!user) return jsonResponse({success:false,error:'Token 無效或過期'});
+  if(canReadTroopPrivate_(user)) return loadAllPayload_(authToken);
+  const mine=unifiedLoadMine_(ymis);
+  mine.me={name:user.name,role:user.role,can_tick:user.can_tick,allowed_badges:user.allowed_badges,force_change_password:user.force_change_password};
+  return jsonResponse(Object.assign(mine,getVsGsReleaseStatus()));
+}
+// Internal callers must authenticate or verify a signature before using this full projection.
+function loadAllPayload_(authToken){
   const ss=getSheet();
   const pSheet=ss.getSheetByName('進度追蹤'); const progress={};
   if(pSheet){
@@ -2230,10 +2246,10 @@ function handleRequestComplete(body, requesterYmis){
     return jsonResponse({success:true,request_id:first.request_id,request_ids:results.map(function(r){return r.request_id;}),requests:results,processed:results.length,deduplicated:first.deduplicated});
   } finally { lock.releaseLock(); }
 }
-function handleGetPendingRequests(){
+function handleGetPendingRequests(onlyYmis){
   const sheet=getSheet().getSheetByName('待批完成'); const list=[];
   if(sheet){ const data=sheet.getDataRange().getValues(); for(let i=1;i<data.length;i++){ if(data[i][7].toString()==='pending' && !isSuperAdminId(data[i][1])){ list.push({request_id:data[i][0].toString(),ymis:data[i][1].toString(),name:data[i][2].toString(),item_id:data[i][3].toString(),item_name:data[i][4].toString(),requested_date:data[i][5]?formatDate(data[i][5]):'',evidence:data[i][6]?data[i][6].toString():'',status:'pending',created_at:data[i][8]?formatDate(data[i][8]):''}); } } }
-  return jsonResponse({success:true,requests:list});
+  return jsonResponse({success:true,requests:list.filter(function(r){ return !onlyYmis || String(r.ymis)===String(onlyYmis); })});
 }
 function handleReviewRequest(reqId,decision,note,reviewer,confirmed_date){
   const sheet=getSheet().getSheetByName('待批完成'); if(!sheet) return jsonResponse({success:false,error:'Sheet not found'});
@@ -2308,10 +2324,10 @@ function getLogRecordsList(){
   }
   return logs;
 }
-function handleGetLogRecords(){
+function handleGetLogRecords(onlyYmis){
   // 未升級/未初始化時明確報錯，讓前端顯示升級提示
   if(!getSheet().getSheetByName(LOG_SHEET_NAME)) return jsonResponse({success:false,error:'「'+LOG_SHEET_NAME+'」工作表不存在：請在 Apps Script 執行 initializeSheets() 補建'});
-  return jsonResponse({success:true,logs:getLogRecordsList()});
+  return jsonResponse({success:true,logs:getLogRecordsList().filter(function(r){ return !onlyYmis || String(r.ymis)===String(onlyYmis); })});
 }
 function sanitizeLogRecord(r){
   r=r||{};
@@ -8495,7 +8511,7 @@ function unifiedMemberProgressRequests_(ymis) {
 }
 
 function unifiedLoadMine_(ymis) {
-  var all = unifiedOutputObject_(handleLoad()) || {};
+  var all = unifiedOutputObject_(loadAllPayload_()) || {};
   var member = null;
   (all.members || []).some(function (m) {
     if (String(m.ymis || '') === String(ymis || '')) { member = m; return true; }
@@ -8539,7 +8555,12 @@ function unifiedProgressAll_(actor) {
   var canSeeAll = unifiedCanViewTroop_(actor, cfg);
   if (!canSeeAll) return unifiedJson_({ ok: false, success: false, code: 'TROOP_VIEW_DENIED', viewScope: 'denied', error: '權限不足：全團檢視只限領袖，或已由團長開放成員查看其他成員' });
   // loadProgressData belongs to the namespaced Portal module; the pinned BADGE projection is handleLoad().
-  var data = unifiedOutputObject_(handleLoad()) || {};
+  var data = unifiedOutputObject_(loadAllPayload_()) || {};
+  if (!canReadTroopPrivate_(actor.user)) {
+    var own = unifiedLoadMine_(actor.ymis);
+    data.pendingRequests = own.pendingRequests; data.logs = own.logs;
+    data.logRequests = own.logRequests; data.otherBadges = own.otherBadges;
+  }
   var cells = 0;
   Object.keys(data.flatProgress || {}).forEach(function (ymis) { cells += Object.keys(data.flatProgress[ymis] || {}).length; });
   data.ok = true;
@@ -9107,7 +9128,7 @@ function onOpen() {
 }
 
 function unifiedLoadForActor_(actor, e) {
-  if (unifiedProgressActorCanManage_(actor)) return badgeDoGet_(e);
+  if (unifiedProgressActorCanManage_(actor) && canReadTroopPrivate_(actor.user)) return badgeDoGet_(e);
 
   // A normal member may read only their own progress projection, never the full roster.
   var mine = unifiedLoadMine_(actor.ymis);
@@ -9138,6 +9159,7 @@ function doGet(e) {
   if (action === 'load') {
     var params = (e && e.parameter) || {};
     var token = String(params.token || '');
+    if (!params.apikey || params.apikey !== getApiKey()) return unifiedJson_({success:false,error:'Invalid API Key'});
     if (!token) {
       return unifiedJson_({ ok: false, success: false, upstream_only: true,
         code: 'SIGNATURE_REQUIRED', error: 'load 必須經已驗證的支部 session 或同源伺服器簽名呼叫' });

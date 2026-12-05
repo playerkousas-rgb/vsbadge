@@ -424,3 +424,20 @@ test('Actual Code.gs invalidates legacy sessions without deleting or migrating S
   assert.equal(g.validateToken('vs-super-v1-new'), null, 'legacy random/cache-backed super sessions are invalidated');
   assert.equal(g.validateToken(g.superAdminSessionToken()), accountId, 'valid super HMAC session is independent of Sheet rows');
 });
+
+test('Token action 白名單拒絕短 token 和空白，公開入口與有效 token 保持可用', async () => {
+  const { TOKEN_ACTIONS, PUBLIC_ACTIONS } = await import('../api/proxy.js');
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return {status:200,text:async()=>'{"success":true}'}; };
+  try {
+    assert(PUBLIC_ACTIONS.has('login')); assert(TOKEN_ACTIONS.has('load'));
+    for (const token of [undefined, 'x', 'xxxx', '        ', 'abc defghijklmnop']) {
+      for (const action of TOKEN_ACTIONS) assert.equal((await call(proxy, request(action, { token }))).code,401, action);
+    }
+    assert.equal(calls,0);
+    assert.equal((await call(proxy,request('load',{token:'0123456789abcdef0123456789abcdefabc12345'}))).code,200);
+    assert.equal((await call(proxy,request('login',{login_id:'member',password:'test'}))).code,200);
+    assert.equal(calls,2);
+  } finally { globalThis.fetch=originalFetch; }
+});

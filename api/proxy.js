@@ -52,9 +52,9 @@ function getScoutAdminApi() {
 // ---- action 白名單（對照 Code.gs doGet/doPost）----
 // 公開（無需 token）
 // ecStatus 只回報 GS 程式／初始化版本（無敏感資料），API Key 由伺服器端注入，供未登入前嘅版本公告核對
-const PUBLIC_ACTIONS = new Set(['login', 'apply', 'getLoginMode', 'ecStatus', 'requestPasswordReset', 'completePasswordReset']);
+export const PUBLIC_ACTIONS = new Set(['login', 'apply', 'getLoginMode', 'ecStatus', 'requestPasswordReset', 'completePasswordReset']);
 // 需要登入 token 的旅團內操作
-const TOKEN_ACTIONS = new Set([
+export const TOKEN_ACTIONS = new Set([
   'logout', 'load', 'getConfig', 'getMembers', 'getOtherBadges',
   'save', 'saveOtherBadge', 'requestComplete',
   'getPendingRequests', 'reviewRequest',
@@ -301,7 +301,7 @@ export default async function handler(req, res) {
     data.super_ticket = sealSuper('login', { troopId, backend: troop.backend, apikey: troop.apikey }, 60);
   }
   if (TOKEN_ACTIONS.has(action)) {
-    if (typeof data.token !== 'string' || data.token.length < 4 || data.token.length > 4096) {
+    if (typeof data.token !== 'string' || data.token.length < 8 || data.token.length > 4096 || /\s/.test(data.token)) {
       return sendJson(res, 401, { success: false, error: '未登入或登入已過期，請重新登入' });
     }
     if (data.token.startsWith('vs1.')) {
