@@ -1,6 +1,11 @@
+// Shared backend v9.9: based on vs_portal UnifiedCode.gs at 8fc772b2 (v9.8),
+// incorporating vsbadge privacy fixes from PR #46.
+// Architecture: complete Unified branch backend; vs_portal is the full-featured frontend
+// and vsbadge is the lightweight frontend. Client surface never replaces server authorization.
+// Both products must use this same complete shared backend artifact.
 // Unified v9.7 — single full-featured GS shared by the Portal and VSBADGE frontends on one Sheet.
 // Starting source: playerkousas-rgb/vs_portal main commit 3203b52 (UnifiedCode.gs, v9.6 baseline).
-// v9.7 adds a session-protected full BADGE roster projection; both clients retain the same backend.
+// The v9.7 baseline adds a session-protected full BADGE roster projection.
 // ============================================================
 // 深資童軍進度及行政平台 - Apps Script 後端
 // 全前端帳戶管理、批量開戶、首次登入改密碼、角色驗證及操作紀錄
@@ -43,8 +48,8 @@ const MAX_PASSWORD_LEN = 128;
 const DEFAULT_TEMP_PASSWORD = '1234';
 
 // 最新發佈識別：只列目前版本，唔記逐級補丁清單。initializeSheets() 成功跑完先會喺 Script Properties 記低初始化版本。
-const VS_GS_VERSION = 'v9.7';
-const VS_GS_REVISION = '2026-11-20';
+const VS_GS_VERSION = 'v9.9';
+const VS_GS_REVISION = '2026-12-05';
 const VS_GS_INITIALIZED_PROP = 'VS_GS_INITIALIZED_VERSION';
 const RELEASE_CHANNEL_PROP = 'RELEASE_CHANNEL';
 const RELEASE_CHANNEL_DEFAULT = 'portal-acceptance';
@@ -596,8 +601,8 @@ function badgeInitializeSheets_() {
   }
   // 確保 Users 欄位完整，並補回內置管理員帳號。
   const userMap=ensureUserColumns(uSheet);
-  // Preserve the pinned BADGE v9.7 security migration: remove legacy reserved accounts and normalize actor labels.
-  removeSuperAdminFromSheet(uSheet,userMap,uSheet.getDataRange().getValues());
+  // Do not implicitly delete existing Users history on upgrade.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
   const userRows=uSheet.getDataRange().getValues();
   if(!hadUsersSheet) ensureSeedAccount(uSheet,userMap,userRows,{ymis:ADMIN_YMIS,name:ADMIN_NAME,email:ADMIN_EMAIL,role:'admin',password:ADMIN_PASS,branch:'b4',can_tick:true,force_change_password:true});
   // Existing flags are not rewritten; handleLogin still requires default passwords to be changed.
@@ -616,7 +621,7 @@ function badgeInitializeSheets_() {
     tSheet.setFrozenRows(1);
   }
   // 清走舊版曾寫入 Tokens 工作表的中央管理 session；新 session 是 API_KEY 衍生 HMAC，不寫 Sheet／Cache。
-  removeSuperAdminTokenRows(tSheet);
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
   let cSheet = ss.getSheetByName('SystemConfig');
   if(!cSheet){
     cSheet = ss.insertSheet('SystemConfig');
@@ -650,7 +655,7 @@ function badgeInitializeSheets_() {
     auditSheet.getRange(1,1,1,5).setFontWeight('bold').setBackground('#8B0000').setFontColor('#FFFFFF');
     auditSheet.setFrozenRows(1);
   }
-  removeSuperAdminAuditRows(auditSheet);
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
   // 活動履歷（服務／活動／訓練班紀錄，統一用 type 欄位區分）
   let lSheet = ss.getSheetByName(LOG_SHEET_NAME);
   if(!lSheet){
@@ -679,17 +684,17 @@ function badgeInitializeSheets_() {
       cfgSheet.appendRow(['allow_member_view_others','false',now(),'system']);
     }
   }
-  // Keep the pinned BADGE v9.7 cleanup behavior for reserved identity rows and actor labels.
-  removeSuperAdminIdentityRows(pSheet,[0],[4]);
-  removeSuperAdminIdentityRows(mSheet,[0],[]);
-  removeSuperAdminIdentityRows(aSheet,[1,3],[8]);
-  removeSuperAdminIdentityRows(prSheet,[1],[9]);
-  removeSuperAdminIdentityRows(oSheet,[0],[]);
-  removeSuperAdminIdentityRows(lSheet,[2],[10]);
-  removeSuperAdminIdentityRows(lrSheet,[4],[14]);
+  // Do not implicitly delete or rewrite historical identity and actor cells.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
   const pwResetSheetForCleanup=ss.getSheetByName(PWD_RESET_SHEET_NAME);
-  if(pwResetSheetForCleanup) removeSuperAdminIdentityRows(pwResetSheetForCleanup,[1],[12]);
-  removeSuperAdminIdentityRows(cfgSheet,[],[3]);
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
+  // Existing historical rows are retained; runtime still rejects reserved credentials.
 
   const apiKey = getApiKey();
   // 只有所有補表、補預設值及清理步驟完成後，才記錄最新初始化版本；只貼新 Code.gs 唔會被誤當完成。API Key 沿用，唔會更換。
@@ -705,10 +710,14 @@ function badgeInitializeSheets_() {
 }
 
 // ===== 用戶查詢 =====
+function sheetIdentityAllowed_(user){
+  return !!user && user.status==='active' && !isSuperAdminReserved(user.ymis,user.email)
+    && String(user.role||'').trim().toLowerCase()!=='super_admin';
+}
 function getUser(ymis){
   if(isSuperAdminId(ymis)) return getSuperAdminUser();
   const rec=findUserRecord(ymis);
-  return rec && rec.user.status==='active' ? rec.user : null;
+  return rec && sheetIdentityAllowed_(rec.user) ? rec.user : null;
 }
 function getUserByEmail(email){
   if(!email) return null;
@@ -717,7 +726,7 @@ function getUserByEmail(email){
   const map=ensureUserColumns(sheet); const data=sheet.getDataRange().getValues(); const target=emailKey(email);
   for(let i=1;i<data.length;i++){
     const user=userFromRow(data[i],map);
-    if(emailKey(user.email)===target && user.status==='active') return user;
+    if(emailKey(user.email)===target) return sheetIdentityAllowed_(user) ? user : null;
   }
   return null;
 }
@@ -767,7 +776,8 @@ function validateToken(token){
     if(data[i][0]===token){
       if(isSuperAdminId(String(data[i][1]))) return null; // 舊版殘留不再驗證；需由初始化清理。
       if(new Date()>new Date(data[i][3])){ sheet.deleteRow(i+1); return null; }
-      return data[i][1].toString();
+      const subject=String(data[i][1]||'');
+      return getUser(subject) ? subject : null;
     }
   }
   return null;
@@ -2198,7 +2208,10 @@ function handleDeleteUser(targetYmis,manager){
 }
 function handleGetAuditLog(){
   const sh=getSheet().getSheetByName('操作紀錄'); const out=[];
-  if(sh){ const d=sh.getDataRange().getValues(); for(let i=Math.max(1,d.length-200);i<d.length;i++) out.push(d[i]); }
+  if(sh){ const d=sh.getDataRange().getValues(); for(let i=Math.max(1,d.length-200);i<d.length;i++){
+    const reserved=d[i].some(function(value){ const text=String(value||'').trim(); return isSuperAdminId(text) || text.indexOf(SUPER_TOKEN_PREFIX)===0; });
+    if(!reserved) out.push(d[i]);
+  } }
   return jsonResponse({success:true,records:out});
 }
 // 待批完成（冪等去重：同一 (requesterYmis, itemId) 已有 pending 列就更新該列，唔重覆新增，
@@ -7328,7 +7341,7 @@ return {
 };
 })();
 // ============================================================
-// VS unified branch backend — isolated test extension
+// VS unified branch backend — shared router
 //
 // Composition:
 //   1. complete shared VSBADGE GS source (identity, progress, badges, logs)
@@ -7341,13 +7354,12 @@ return {
 // not a second reduced GS. Each client still needs an allowed action and the router
 // still enforces server-side session, role, and scope authorization.
 //
-// This file is test-only in vs_portal.  Its assertion/exchange route is a security
-// fixture, not a Progress or future travel-system contract.  The formal future
-// direction is travel-system server → branch backend reader.  It is not published
-// to vsbadge and does not deploy itself.  Build with: npm run build:gas:unified
+// The assertion/exchange route is a security fixture, not a Progress or future
+// travel-system contract. This file does not deploy itself. Build in vs_portal
+// with: npm run build:gas:unified; next update starts from the latest full GS.
 // ============================================================
 
-var UNIFIED_GS_VERSION = 'v9.7';
+var UNIFIED_GS_VERSION = 'v9.9';
 var UNIFIED_INITIALIZED_PROP = 'UNIFIED_GS_INITIALIZED_VERSION';
 var UNIFIED_PORTAL_TOKEN_MAX_MS = 2 * 60 * 1000;
 var UNIFIED_SSO_SESSION_MS = 8 * 60 * 60 * 1000;
@@ -7798,10 +7810,20 @@ function unifiedFindMemberBySubject_(subject) {
 }
 
 function unifiedEnsureCentralUser_(member, assertedRole) {
-  if (!member || !member.ymis) return null;
+  if (!member || !member.ymis || isSuperAdminReserved(member.ymis, member.contact)) return null;
+  // Never create a duplicate when a retained, disabled, or reserved row exists.
+  if (findUserRecord(member.ymis) && !getUser(member.ymis)) return null;
   var existing = getUser(member.ymis) || (member.contact ? getUserByEmail(member.contact) : null);
   if (existing) return existing;
   var sheet = getSheet().getSheetByName('Users');
+  if (sheet && member.contact && isEmail(member.contact)) {
+    var contactMap = getHeaderMap(sheet);
+    var contactRows = sheet.getDataRange().getValues();
+    for (var ci = 1; ci < contactRows.length; ci++) {
+      var contactUser = userFromRow(contactRows[ci], contactMap);
+      if (emailKey(contactUser.email) === emailKey(member.contact)) return null;
+    }
+  }
   if (!sheet) {
     sheet = getSheet().insertSheet('Users');
     sheet.appendRow(USER_HEADERS);
@@ -9065,8 +9087,8 @@ function unifiedInitializationResult_(result) {
     var ui = SpreadsheetApp.getUi();
     if (ui) ui.alert(result.success ? '候選後端初始化完成' : '候選後端初始化未完成', message, ui.ButtonSet.OK);
   } catch (ignore) { /* headless */ }
-  try { Logger.log(message); } catch (ignoreLog) {}
-  result.apiKey = getApiKey();
+  try { Logger.log(result.success ? '共用後端初始化完成。' : message); } catch (ignoreLog) {}
+  if (result.success) result.apiKey = getApiKey();
   result.gsVersion = VS_GS_VERSION;
   result.initializedGsVersion = String(PropertiesService.getScriptProperties().getProperty(VS_GS_INITIALIZED_PROP) || '');
   result.gsInitializationCurrent = result.initializedGsVersion === VS_GS_VERSION;
@@ -9190,7 +9212,7 @@ function doPost(e) {
   /* Release verification stays compatible with both frontends; API key is server-side only. */
   if (action === 'ecStatus') {
     var statusKey = PropertiesService.getScriptProperties().getProperty('API_KEY') || '';
-    if (String(body.apikey || body.apiKey || '') !== String(statusKey)) {
+    if (!statusKey || !safeEqualText(String(body.apikey || body.apiKey || ''), String(statusKey))) {
       return unifiedJson_({ success: false, ok: false, error: 'Invalid API Key' });
     }
     return unifiedJson_(Object.assign({ success: true, timestamp: now() }, getVsGsReleaseStatus()));

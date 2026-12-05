@@ -419,6 +419,7 @@ test('Actual Code.gs invalidates legacy sessions without deleting or migrating S
   g.getSheet = () => ({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => [
     ['token', 'ymis', 'created', 'expiry'], ['old-token', accountId, '', '2099-01-01'], ['member-token', '1234567890', '', '2099-01-01'], ['vs-super-v1-new', accountId, '', '2099-01-01']
   ] }) }) });
+  g.getUser = id => id === '1234567890' ? {ymis:id,status:'active',role:'member'} : null;
   assert.equal(g.validateToken('old-token'), null);
   assert.equal(g.validateToken('member-token'), '1234567890');
   assert.equal(g.validateToken('vs-super-v1-new'), null, 'legacy random/cache-backed super sessions are invalidated');
