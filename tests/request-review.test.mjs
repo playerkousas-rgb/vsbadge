@@ -533,3 +533,20 @@ test('未獲勾選權的執委不能讀取他人私人紀錄；獲授權後可�
   assert.equal(node.context.doGet({parameter:params}).logs.length,1);
   assert.equal(post(node,{action:'getLogRecords',token:login.token}).logs.length,1);
 });
+
+test('v9.8 共用後端：帳戶停用即時撤銷 session，初始化保留歷史資料', () => {
+  const {node, memberToken} = setup();
+  const g=node.context;
+  const users=node.ss.getSheetByName('Users');
+  const member=users._rows.find(r=>String(r[0])==='1234560011');
+  assert.equal(g.validateToken(memberToken),'1234560011');
+  member[11]='inactive';
+  assert.equal(g.validateToken(memberToken),null);
+  assert.equal(post(node,{action:'getLogRecords',token:memberToken}).success,false);
+  member[11]='active';
+  const historic=[g.getSuperAdminUser().ymis,'舊資料','','super_admin','','',true,'','','','','active','',false];
+  users.appendRow(historic);
+  g.initializeSheets();
+  assert.equal(users._rows.some(r=>r[0]===g.getSuperAdminUser().ymis),true);
+  assert.equal(g.getAllUsers().some(u=>u.role==='super_admin'),false);
+});

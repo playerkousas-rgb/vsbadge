@@ -276,13 +276,10 @@ test('關門後超管仍可救援登入；無狀態超管與任何 Sheet 紀錄�
   down.ss.getSheetByName('成員名單').appendRow([superUser.ymis,superUser.name,'','','']);
   down.ss.getSheetByName('活動履歷').appendRow(['legacy-log','activity','1234567890','Member','2024-01-01','Legacy','','','','',superUser.ymis,new Date(),'']);
   g.initializeSheets();
-  assert.equal(sheetRows(down, 'Users').some(row => String(row[0]) === superUser.ymis || String(row[3]) === 'super_admin'), false, '升級清理會移除舊 Users 超管列');
-  assert.equal(sheetRows(down, 'Users').find(row => String(row[0])==='1234567891')[7], 'system', '升級清理匿名化普通帳戶中留下的超管操作者欄');
-  assert.equal(sheetRows(down, 'Tokens').some(row => String(row[0]).startsWith('vs-super-v1-') || String(row[1]) === superUser.ymis), false, '升級清理會移除舊 Tokens 超管列');
-  assert.equal(sheetRows(down, '操作紀錄').some(row => String(row[1]) === superUser.ymis || String(row[3]) === superUser.ymis), false, '升級清理會移除舊超管審計痕跡');
-  assert.equal(sheetRows(down, '進度追蹤').some(row => String(row[0]) === superUser.ymis), false, '升級清理會移除超管成員進度列');
-  assert.equal(sheetRows(down, '成員名單').some(row => String(row[0]) === superUser.ymis), false, '升級清理會移除超管名單列');
-  assert.equal(sheetRows(down, '活動履歷').some(row => String(row[2]) === superUser.ymis || String(row[10]) === superUser.ymis), false, '升級清理移除或匿名化超管活動履歷痕跡');
+  assert.equal(sheetRows(down, 'Users').some(row => String(row[0]) === superUser.ymis), true, '初始化保留歷史記錄');
+  assert.equal(sheetRows(down, 'Tokens').some(row => String(row[0]) === 'vs-super-v1-legacy'), true, '歷史 token 不會被刪除');
+  assert.equal(g.validateToken('vs-super-v1-legacy'), null, '歷史超管 token 不可使用');
+  assert.equal(g.getMembers().some(row => String(row.ymis) === superUser.ymis), false, '歷史保留身份不出現在名單');
 
   g.verifySuperTicket = ticket => ticket === 'verified-ticket';
   const beforeLogin = allSheetText(down);
@@ -300,7 +297,7 @@ test('關門後超管仍可救援登入；無狀態超管與任何 Sheet 紀錄�
   const reset = g.doPost({ parameter: {}, postData: { contents: JSON.stringify({ action: 'resetPassword', token: result.token, target_ymis: '1111111111', new_password: 'rescue-temp' }) } });
   assert.equal(reset.success, true, '超管可在閉閘後救援成員帳戶');
   assert.equal(sheetRows(down, 'Users').find(row => String(row[0])==='1111111111')[7], 'system', '救援操作不把超管身份寫入 Users.auth_by');
-  assert.equal(allSheetText(down).includes(superUser.ymis), false, '超管救援後沒有任何 Sheet 身份痕跡');
+  assert.equal(sheetRows(down, 'Users').filter(row => String(row[0])===superUser.ymis).length, 1, '救援不新增保留身份列');
 
   // 後端與前端皆無論登入者角色，都不列出超管殘留帳戶。
   usersSheet.appendRow(['legacy-super-row','舊版保留帳號','','super_admin','','',true,'','','','', 'active','*',false]);
@@ -566,9 +563,9 @@ test('上游傳來的標籤不可變成工作表算式（auth_by／操作紀錄�
 test('共用完整 GS 只有一個正式發佈版號；Portal schema 標記不取代 GS 版號', () => {
   const text = fs.readFileSync('apps-script/Code.gs', 'utf8');
   assert.equal((text.match(/const VS_GS_VERSION = '/g) || []).length, 1, 'GS release version 只宣告一次');
-  assert.match(text, /const VS_GS_VERSION = 'v9\.7';/);
-  assert.match(text, /var UNIFIED_GS_VERSION = 'v9\.7';/, 'Portal/Unified 同用 v9.7');
-  assert.match(text, /const VS_GS_REVISION = '2026-11-20';/);
+  assert.match(text, /const VS_GS_VERSION = 'v9\.9';/);
+  assert.match(text, /var UNIFIED_GS_VERSION = 'v9\.9';/, 'Portal/Unified 同用 v9.9');
+  assert.match(text, /const VS_GS_REVISION = '2026-12-05';/);
   const batch = fs.readFileSync('assets/batch-onboard/Code.gs', 'utf8');
   assert.equal(/\/\/\s*v\d+\.\d+/.test(batch), false, '批量開戶小工具不帶另一個 GS 版號');
 });

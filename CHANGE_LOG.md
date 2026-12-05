@@ -2,6 +2,14 @@
 
 記錄每次發佈的日期與影響範圍。詳細技術文件見 `operations/`；部署步驟見 `DEPLOY_GUIDE_FOR_TROOPS.md`。
 
+## 2026-12-05 — 共用 GS v9.9（待雙前端驗收）
+
+以 Portal main `8fc772b2` 的完整 Unified v9.8 為底，保留 v9.8 的歷史資料保護及身份驗證，合併 BADGE PR #46 私隱修補；兩端版本識別統一 v9.9。Proxy 的短 token 檢查仍在網站端。
+
+本地通過 BADGE 全套測試，並以 v9.9 候選 GS 運行 Portal Unified 合約測試（調整版本及 GET key 測試；未驗證 Portal 尚未更新的下載生成物）。**Portal repo 現仍是 v9.8，必須同步其 GS／生成物後另行測試，避免舊版覆蓋修補。** 真實 Google Sheet、BOOK 及兩個正式前端尚未驗收。
+
+部署時使用本 repo 的完整 `apps-script/Code.gs`；現有發布狀態仍要求執行 `initializeSheets()` 更新版本標記並補缺失結構，再部署新版本。此為初始化函數，**不是執行 SHEEP**；仍需先備份並在測試旅團驗證。v9.9 保留 v9.8 初始化不刪除歷史身份列的行為。僅靠 API key 的舊式進度寫入不再接受，已簽名或有權限 session 寫入保留。
+
 ## 2026-12-05 — 私隱與權限修補（待部署）
 
 - 加強 Proxy 登入憑證基本檢查；GAS 載入須有有效 API key 和 session。未知 GET action 維持拒絕，不回傳資料。
